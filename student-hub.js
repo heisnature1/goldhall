@@ -201,12 +201,129 @@
       return;
     }
 
-    grid.innerHTML = pictures.map(item => `
-      <figure class="hub-gallery-item">
+    galleryPictures = pictures;
+
+    grid.innerHTML = pictures.map((item, index) => `
+      <button class="hub-gallery-item" type="button" data-gallery-index="${index}"
+              aria-label="${esc(item.title ? 'Open ' + item.title : 'Open this picture')} in the viewer">
         <img src="${esc(item.image)}" alt="${esc(item.title || '')}" loading="lazy" style="object-position:${esc(item.position || '50% 50%')}">
-        ${item.title ? `<figcaption>${esc(item.title)}</figcaption>` : ''}
-      </figure>`).join('');
+        ${item.title ? `<span class="hub-gallery-caption">${esc(item.title)}</span>` : ''}
+      </button>`).join('');
+
+    /* The grid is rebuilt whenever the hub repaints, so the handler is
+       assigned rather than added - one listener, never a growing pile. */
+    grid.onclick = event => {
+      const tile = event.target.closest('[data-gallery-index]');
+      if (!tile) return;
+      openGalleryLightbox(Number(tile.dataset.galleryIndex));
+    };
   }
+
+  /* ---------- gallery viewer ----------
+     A picture in the grid is a preview. Clicking it opens the same picture at
+     the whole size of the window, because a picture you cannot see is not much
+     use on a gallery page. Escape, the close button, the backdrop or a click on
+     the picture itself all close it, and the arrows step through the set. */
+
+  let galleryPictures = [];
+  let galleryViewer = null;
+  let galleryIndex = 0;
+
+  function paintGalleryViewer() {
+    if (!galleryViewer || !galleryPictures.length) return;
+    const item = galleryPictures[galleryIndex];
+    if (!item) return;
+
+    const picture = galleryViewer.querySelector('#hubLightboxImage');
+    const caption = galleryViewer.querySelector('#hubLightboxCaption');
+    const counter = galleryViewer.querySelector('#hubLightboxCount');
+
+    picture.src = item.image;
+    picture.alt = item.title || 'Picture from the hall gallery';
+    caption.textContent = [item.title, item.meta].filter(Boolean).join(' · ');
+    counter.textContent = `${galleryIndex + 1} of ${galleryPictures.length}`;
+
+    const many = galleryPictures.length > 1;
+    galleryViewer.querySelector('[data-gallery-step="-1"]').hidden = !many;
+    galleryViewer.querySelector('[data-gallery-step="1"]').hidden = !many;
+  }
+
+  function stepGallery(by) {
+    if (!galleryPictures.length) return;
+    galleryIndex = (galleryIndex + by + galleryPictures.length) % galleryPictures.length;
+    paintGalleryViewer();
+  }
+
+  function closeGalleryLightbox() {
+    if (!galleryViewer) return;
+    galleryViewer.hidden = true;
+    document.body.style.overflow = '';
+    if (galleryLastFocus && typeof galleryLastFocus.focus === 'function') {
+      galleryLastFocus.focus();
+    }
+    galleryLastFocus = null;
+  }
+
+  let galleryLastFocus = null;
+
+  function buildGalleryViewer() {
+    const box = document.createElement('div');
+    box.className = 'hub-lightbox';
+    box.id = 'hubLightbox';
+    box.hidden = true;
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-modal', 'true');
+    box.setAttribute('aria-label', 'Gallery picture viewer');
+    box.innerHTML = `
+      <button class="hub-lightbox-close" type="button" aria-label="Close the picture">
+        <i class="fas fa-xmark" aria-hidden="true"></i>
+      </button>
+      <button class="hub-lightbox-step prev" type="button" data-gallery-step="-1" aria-label="Previous picture">
+        <i class="fas fa-chevron-left" aria-hidden="true"></i>
+      </button>
+      <img id="hubLightboxImage" alt="">
+      <button class="hub-lightbox-step next" type="button" data-gallery-step="1" aria-label="Next picture">
+        <i class="fas fa-chevron-right" aria-hidden="true"></i>
+      </button>
+      <div class="hub-lightbox-foot">
+        <p class="hub-lightbox-caption" id="hubLightboxCaption"></p>
+        <span class="hub-lightbox-count" id="hubLightboxCount"></span>
+      </div>`;
+
+    box.addEventListener('click', event => {
+      const step = event.target.closest('[data-gallery-step]');
+      if (step) {
+        stepGallery(Number(step.dataset.galleryStep));
+        return;
+      }
+      /* Anything that is not the picture closes it: the backdrop, the close
+         button, or the picture itself, which is what people try first. */
+      closeGalleryLightbox();
+    });
+
+    document.body.appendChild(box);
+    return box;
+  }
+
+  function openGalleryLightbox(index) {
+    if (!galleryPictures.length) return;
+    if (!galleryViewer || !document.body.contains(galleryViewer)) {
+      galleryViewer = buildGalleryViewer();
+    }
+    galleryIndex = Math.max(0, Math.min(index, galleryPictures.length - 1));
+    galleryLastFocus = document.activeElement;
+    paintGalleryViewer();
+    galleryViewer.hidden = false;
+    document.body.style.overflow = 'hidden';
+    galleryViewer.querySelector('.hub-lightbox-close').focus();
+  }
+
+  document.addEventListener('keydown', event => {
+    if (!galleryViewer || galleryViewer.hidden) return;
+    if (event.key === 'Escape') closeGalleryLightbox();
+    else if (event.key === 'ArrowRight') stepGallery(1);
+    else if (event.key === 'ArrowLeft') stepGallery(-1);
+  });
 
   function renderHubExecutives(host) {
     const grid = host.querySelector('#hubExecutiveGrid');
@@ -225,9 +342,11 @@
             ? `<img src="${esc(item.image)}" alt="${esc(item.title)}" loading="lazy" style="object-position:${esc(item.position || '50% 50%')}">`
             : `<span class="hub-executive-initials" aria-hidden="true">${esc((item.title || '?').trim().charAt(0).toUpperCase())}</span>`}
         </div>
-        <h3>${esc(item.title)}</h3>
-        ${item.meta ? `<span class="hub-executive-role"><i class="fas fa-user-tie"></i> ${esc(item.meta)}</span>` : ''}
-        <p>${esc(item.text)}</p>
+        <div class="hub-executive-body">
+          <h3>${esc(item.title)}</h3>
+          ${item.meta ? `<span class="hub-executive-role"><i class="fas fa-user-tie"></i> ${esc(item.meta)}</span>` : ''}
+          <p>${esc(item.text)}</p>
+        </div>
       </article>`).join('');
   }
 
